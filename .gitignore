@@ -1,0 +1,6 @@
+# datasets
+cifar-10-batches-bin/
+*.tar.gz
+# compiled programs
+/cifar10/cifar
+.DS_Store

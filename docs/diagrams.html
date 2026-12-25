@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>cudaml diagrams</title>
+<style>
+:root{--g:#76b900;--hi:#b6f04a;--mid:#3f6600;--dim:#1c2e05;--line:#335208;--bg:#050705;--panel:#0d130a;--txt:#eef5e6;--mut:#a3b594}
+*{box-sizing:border-box}
+body{margin:0;background:#000;color:var(--txt);font:17px/1.45 "Helvetica Neue",Arial,sans-serif}
+section{width:1120px;margin:0 auto 40px;padding:36px 40px;background:var(--bg);border-top:5px solid var(--g)}
+h2{margin:0 0 6px;font-size:30px;line-height:1.2} .sub{margin:0 0 26px;color:var(--mut);font-size:18px}
+b{color:var(--hi)} code,.m{font-family:Menlo,Consolas,monospace;font-size:16px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px}
+.on{background:var(--g)!important;border-color:var(--hi)!important;color:#000!important}
+.row{display:flex;gap:16px;align-items:stretch}.row>*{flex:1}.arr{flex:0 0 26px;align-self:center;text-align:center;color:var(--g);font-size:26px}
+.grid{display:grid;gap:3px}.grid i{display:block;background:var(--mid);border-radius:2px;aspect-ratio:1}.grid i.on{box-shadow:0 0 0 2px var(--hi)}
+.grid i.soft{background:var(--g)}
+h3{margin:0 0 4px;font-size:20px;color:var(--hi)} p{margin:8px 0 0}.mut{color:var(--mut);font-size:16px}
+.chip{display:inline-block;padding:5px 9px;border:1px solid var(--line);background:var(--dim);border-radius:4px;font:16px Menlo,monospace;white-space:nowrap}
+.eq{font:19px/1.7 Menlo,monospace}
+table{border-collapse:collapse;width:100%;font-size:16px}td,th{padding:9px 10px;border-bottom:1px solid var(--line);text-align:right}th{color:var(--mut);font-weight:400}td:first-child,th:first-child{text-align:left}
+.note{margin-top:20px;padding-left:14px;border-left:3px solid var(--g)}
+</style></head><body>
+
+<section id="01-what-we-did"><h2>What we did in this repo</h2>
+<p class="sub">A CIFAR-10 image classifier, written by hand in C + CUDA with no ML library</p>
+<div class="row">
+<div class="box"><h3>1. Write</h3><p>One file, <code>cifar.cu</code>: forward pass, gradients and optimizer.</p></div><div class="arr">→</div>
+<div class="box"><h3>2. Check</h3><p>Gradients compared with numerical estimates. Within 1.4%.</p></div><div class="arr">→</div>
+<div class="box"><h3>3. Train</h3><p>Compiled with <code>nvcc</code> and trained on a Tesla T4 in Google Colab.</p></div><div class="arr">→</div>
+<div class="box"><h3>4. Infer</h3><p>Weights saved to <code>model.bin</code>, then loaded to classify images.</p></div></div>
+<div class="row" style="margin-top:22px">
+<div class="box"><div class="mut">First version, test accuracy</div><div style="font-size:42px;color:var(--g)">79.64%</div><div>3 conv layers, 20 epochs, 3 min</div></div>
+<div class="box" style="border-color:var(--g)"><div class="mut">Final version, test accuracy</div><div style="font-size:42px;color:var(--hi)">87.28%</div><div>6 conv layers, 40 epochs, 23 min</div></div></div>
+</section>
+
+<section id="02-gpu-hierarchy"><h2>GPU, SM, block, warp, thread</h2>
+<p class="sub">Each picture zooms into the bright green item of the one before it (numbers for the Tesla T4)</p>
+<div class="row">
+<div class="box"><h3>GPU</h3><div class="mut">40 SMs</div><div class="grid" data-n="40" data-c="5" data-on="7" style="margin-top:12px"></div></div><div class="arr">→</div>
+<div class="box"><h3>SM</h3><div class="mut">runs up to 4 of our blocks</div><div id="smb" style="display:grid;gap:10px;margin-top:12px"></div></div><div class="arr">→</div>
+<div class="box"><h3>Block</h3><div class="mut">256 threads = 8 warps</div><div id="wps" style="display:grid;gap:8px;margin-top:12px"></div></div><div class="arr">→</div>
+<div class="box"><h3>Warp</h3><div class="mut">32 threads, in step</div><div class="grid" data-n="32" data-c="4" data-on="5" style="margin-top:12px"></div></div></div>
+<div class="row" style="margin-top:18px">
+<div>The whole chip. It hands blocks out to its SMs.</div><div class="arr"></div>
+<div><b>Streaming multiprocessor.</b> Real hardware: a processor with 64 CUDA cores.</div><div class="arr"></div>
+<div>A group of threads whose size you choose. It stays on one SM until it finishes.</div><div class="arr"></div>
+<div>Made by the hardware. Its threads run the same instruction together.</div></div>
+<p class="note"><b>Thread:</b> one small square in the last box. It runs the kernel code once, usually to compute one output number.</p>
+</section>
+
+<section id="03-thread-index"><h2>How a thread finds its own work</h2>
+<p class="sub">The <code>linear_error</code> kernel: 64 images × 2,048 features = 131,072 threads = 512 blocks of 256</p>
+<div class="mut">Pick the block: <code>blockIdx.x = 18</code> (first 32 of 512 blocks shown)</div><div id="blk" style="display:grid;grid-template-columns:repeat(16,1fr);gap:6px;margin:8px 0 20px"></div>
+<div class="mut">Pick the thread inside block 18: <code>threadIdx.x = 5</code> (each row is one warp of 32)</div>
+<div class="grid" data-n="256" data-c="32" data-on="5" style="margin:8px 0 22px"></div>
+<div class="row"><div class="box"><h3>Unique number</h3><div class="m" style="line-height:1.8">blockIdx.x * blockDim.x + threadIdx.x<br>= 18 * 256 + 5<br>= <b>4613</b></div></div><div class="arr">→</div>
+<div class="box"><h3>Which output is mine?</h3><div class="m" style="line-height:1.8">image   = 4613 / 2048 = <b>2</b><br>feature = 4613 % 2048 = <b>517</b><br>so I write only din[4613]</div></div></div>
+</section>
+
+<section id="04-one-thread-one-output"><h2>One thread, one output number</h2>
+<p class="sub">The <code>linear_error</code> kernel is a matrix multiply. Thread 4613 needs one row of each input. (Grids drawn smaller than real.)</p>
+<div class="row" style="align-items:center">
+<div><h3>d <span class="mut">64 × 10</span></h3><div class="grid" id="ga"></div><p class="mut">row 2 = the 10 class errors of image 2</p></div><div class="arr">×</div>
+<div><h3>W <span class="mut">2048 × 10</span></h3><div class="grid" id="gb"></div><p class="mut">row 517 = the 10 weights of feature 517</p></div><div class="arr">=</div>
+<div><h3>din <span class="mut">64 × 2048</span></h3><div class="grid" id="gc"></div><p class="mut">one cell = din[4613]</p></div></div>
+<div class="box" style="margin-top:22px"><div class="m" style="line-height:1.9">thread 4612 → image 2, feature 516<br><b>thread 4613 → image 2, feature 517</b><br>thread 4614 → image 2, feature 518</div></div>
+<p class="note">All 131,072 threads run the same code on different data. No two threads write the same cell, so no locks are needed.</p>
+</section>
+
+<section id="05-block-scheduling"><h2>How blocks are spread over the SMs</h2>
+<p class="sub">First CIFAR-10 convolution: 2,097,152 threads = 8,192 blocks, on a GPU with 40 SMs</p>
+<div class="row"><div class="box" style="flex:0 0 270px"><h3>Waiting blocks</h3><div id="q" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px"></div><p class="mut">… up to block 8191</p></div><div class="arr">→</div>
+<div class="box"><h3>Running now</h3><div id="sms" style="display:grid;gap:10px;margin-top:12px"></div></div></div>
+<div class="row" style="margin-top:20px"><div class="box"><b>At one moment</b><p>40 SMs × 4 blocks = up to 160 blocks, or 40,960 threads, loaded on the chip.</p></div>
+<div class="box"><b>When a block ends</b><p>The SM takes the next waiting block. You never choose the SM or the order.</p></div>
+<div class="box"><b>On a bigger GPU</b><p>More SMs means more blocks at once. The code stays the same.</p></div></div>
+<p class="mut">Block numbers are an example. The real order is decided by the hardware.</p>
+</section>
+
+<section id="06-convolution"><h2>One thread of a convolution</h2>
+<p class="sub">First CIFAR-10 layer. Block 4660, thread 37 gives t = 4660 × 256 + 37 = 1,192,997</p>
+<div class="row" style="align-items:center">
+<div style="flex:1.25"><h3>Input image 36</h3><div class="grid" id="ca"></div><p class="mut">3×3 window around y = 1, x = 5</p></div><div class="arr">×</div>
+<div style="flex:.5"><h3>Filter 13</h3><div class="grid" data-n="9" data-c="3" data-all="1"></div><p class="mut">3×3 weights</p></div><div class="arr">=</div>
+<div style="flex:1.25"><h3>Output channel 13</h3><div class="grid" id="cb"></div><p class="mut">one pixel, y = 1, x = 5</p></div></div>
+<div class="row" style="margin-top:22px"><div class="box m" style="line-height:1.9">x = t % 32 = <b>5</b><br>y = t / 32 % 32 = <b>1</b><br>o = t / 1024 % 32 = <b>13</b> (channel)<br>i = t / 32768 = <b>36</b> (image)</div>
+<div class="box">The thread repeats this window for red, green and blue: 3 × 9 = <b>27 multiplications</b>, plus one bias.<p>2,097,152 threads do this for every pixel, channel and image in the batch.</p><p class="mut">Only the top-left corner of each 32×32 grid is drawn.</p></div></div>
+</section>
+
+<section id="07-network"><h2>The CIFAR-10 network, counted in threads</h2>
+<p class="sub">Images shrink while channels grow. Counts are for one batch of 64 images.</p>
+<div id="net" style="display:flex;align-items:flex-end;justify-content:space-between;height:190px;margin-bottom:22px"></div>
+<table><thead><tr><th>Layer</th><th>Output kept (after pool)</th><th>Threads</th><th>Blocks of 256</th><th>Multiplications per thread</th></tr></thead><tbody id="nt"></tbody></table>
+<p class="note">307,498 weights in total. The linear layer uses one thread per image, so it has few threads that each do a lot of work.</p>
+</section>
+
+<section id="08-training-step"><h2>One training step</h2>
+<p class="sub">The CPU prepares data and launches kernels. The GPU does the maths. Repeated 781 times per epoch.</p>
+<div id="ts" style="display:grid;grid-template-columns:330px 60px 1fr;gap:12px 8px;align-items:center"></div>
+<p class="note">Kernels run one after another in launch order. The parallel work happens <b>inside</b> each kernel.</p>
+</section>
+
+<script>
+const $=q=>document.querySelector(q);
+document.querySelectorAll('.grid[data-n]').forEach(g=>{g.style.gridTemplateColumns=`repeat(${g.dataset.c},1fr)`;
+ for(let k=0;k<g.dataset.n;k++)g.innerHTML+=`<i class="${g.dataset.all||k==g.dataset.on?'on':''}"></i>`});
+function mat(id,r,c,f){const g=$(id);g.style.gridTemplateColumns=`repeat(${c},1fr)`;let h='';for(let y=0;y<r;y++)for(let x=0;x<c;x++)h+=`<i class="${f(y,x)||''}"></i>`;g.innerHTML=h}
+mat('#ga',10,10,(y,x)=>y==2&&'soft');mat('#gb',10,10,(y,x)=>y==6&&'soft');mat('#gc',10,10,(y,x)=>y==2&&x==6&&'on');
+mat('#ca',8,12,(y,x)=>y<3&&x>3&&x<7&&'soft');mat('#cb',8,12,(y,x)=>y==1&&x==5&&'on');
+const chip=(t,on)=>`<div class="chip ${on?'on':''}" style="text-align:center">${t}</div>`;
+for(let i=0;i<4;i++)$('#smb').innerHTML+=`<div class="chip ${i==1?'on':''}" style="padding:17px 8px;text-align:center">block</div>`;
+for(let i=0;i<8;i++)$('#wps').innerHTML+=`<div class="chip ${i==2?'on':''}" style="text-align:center;padding:2px">warp ${i}</div>`;
+for(let i=0;i<32;i++)$('#blk').innerHTML+=chip(i,i==18);
+for(let i=160;i<170;i++)$('#q').innerHTML+=chip(i);
+[0,1,2,-1,39].forEach(s=>$('#sms').innerHTML+=s<0?'<div class="mut" style="padding-left:12px">⋮ SM 3 to SM 38</div>':`<div style="display:grid;grid-template-columns:80px repeat(4,1fr);gap:8px;align-items:center"><b>SM ${s}</b>${[0,1,2,3].map(k=>chip('block '+(s+40*k),1)).join('')}</div>`);
+[['input','3×32×32',150],['conv 0','32×32×32',150],['conv 1','32×16×16',100],['conv 2','64×16×16',100],['conv 3','64×8×8',66],['conv 4','128×8×8',66],['conv 5','128×4×4',44],['linear','10 classes',26]].forEach(([n,s,h],i)=>
+ $('#net').innerHTML+=`<div style="width:120px;text-align:center"><div class="${i==7?'on':''}" style="height:${h*.85}px;width:${24+[3,32,32,64,64,128,128,10][i]*.55}px;margin:auto;background:var(--mid);border:2px solid var(--g);border-radius:3px"></div><div style="margin-top:6px"><b>${n}</b></div><div class="mut">${s}</div></div>`);
+const f=n=>n.toLocaleString('en-US'),CH=[3,32,32,64,64,128,128],SZ=[32,32,16,16,8,8,4];let rows='';
+for(let l=0;l<6;l++){const t=64*CH[l+1]*SZ[l]**2;rows+=`<tr><td>conv ${l}</td><td>${CH[l+1]} × ${SZ[l+1]} × ${SZ[l+1]}</td><td>${f(t)}</td><td>${f(Math.ceil(t/256))}</td><td>${f(CH[l]*9)}</td></tr>`}
+$('#nt').innerHTML=rows+`<tr><td>linear + softmax</td><td>10</td><td>64</td><td>1</td><td>20,480</td></tr>`;
+const c=(t,d)=>`<div class="box" style="padding:12px 16px"><b>${t}</b><div class="mut">${d}</div></div>`,a=(s,w)=>`<div style="text-align:center;color:var(--g);line-height:1.1"><span style="font-size:28px">${s}</span><div class="mut">${w}</div></div>`,k=x=>x.split(' ').map(y=>`<span class="chip" style="margin:3px 2px">${y}</span>`).join(' ');
+const G=(t,x)=>`<div class="box" style="padding:12px 16px;border-color:var(--g)"><b>${t}</b><div>${k(x)}</div></div>`;
+$('#ts').innerHTML=`<h3>CPU (plain C)</h3><div></div><h3>GPU (CUDA kernels)</h3>`
++c('Build a batch','64 random images, shifted and flipped')+a('→','copy')+G('Forward, 6 times','conv relu_pool')
++c('Measure the loss','reads the 64 × 10 probabilities')+a('←','copy')+G('Classify','linear_softmax')
++c('Send the right answers','64 labels')+a('→','copy')+G('Backward, linear layer','output_error linear_error linear_grad update')
++c('Launch and move on','the next copy waits for the GPU')+a('→','launch')+G('Backward, conv layers 5 to 0','relu_pool_error conv_error conv_grad update');
+</script></body></html>
